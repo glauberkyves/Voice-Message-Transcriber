@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Transcreve Áudio — Whisper local para WhatsApp Web, Telegram e Discord"
+  },
+  "extDescription": {
+    "message": "Transcreve áudios do WhatsApp Web, Telegram Web e Discord no seu computador, com Whisper. Nenhum áudio sai do navegador."
+  },
+  "actionTitle": {
+    "message": "Abrir o painel de transcrição"
+  }
+}

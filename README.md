@@ -1,8 +1,12 @@
-# Voice Message Transcriber
+# Transcreve Áudio
 
-Chrome extension that transcribes voice messages on WhatsApp Web, Telegram Web and Discord — entirely in the browser, with no audio sent anywhere.
+Chrome extension that transcribes voice messages on WhatsApp Web, Telegram Web and Discord — entirely in the browser, with no audio sent anywhere. Interface in English and Brazilian Portuguese (follows the browser language).
 
 Transcription runs locally using [Whisper](https://openai.com/research/whisper) via [transformers.js](https://github.com/huggingface/transformers.js) and ONNX Runtime — on the GPU through WebGPU where available, falling back to WebAssembly otherwise. No API key or account required.
+
+Based on [Voice-Message-Transcriber](https://github.com/RobertoReale/Voice-Message-Transcriber) by Roberto Reale (MIT). This fork adds the "Transcrever" link under each WhatsApp Web voice message, the pt-BR interface and a trimmed permission set.
+
+[Privacy policy](docs/privacy.md)
 
 ---
 
@@ -20,6 +24,7 @@ Transcription runs locally using [Whisper](https://openai.com/research/whisper) 
 
 - **100% local** — no API key, no server, no audio sent anywhere
 - **On-demand** — only active while the floating panel is open; dormant otherwise
+- **"Transcrever" link under each voice message** (WhatsApp Web) — transcribes just that one, even with the panel closed; the audio is captured muted, the footer only says "Transcrevendo…" while it runs and the text then appears inside the bubble
 - **Cached** — the same audio is never transcribed twice (SHA-256 hash stored in `chrome.storage.local`)
 - **Four Whisper models** — Tiny (~41 MB), Base (~77 MB), Small (~325 MB), Large v3 Turbo (~759 MB, **default**)
 - **Live transcript** — text appears as the model decodes it, not once the whole clip is done
@@ -47,8 +52,8 @@ Transcription runs locally using [Whisper](https://openai.com/research/whisper) 
 ## Installation
 
 ```bash
-git clone https://github.com/RobertoReale/Voice-Message-Transcriber.git
-cd whatsapp-web-transcriber
+git clone https://github.com/glauberkyves/Voice-Message-Transcriber.git
+cd Voice-Message-Transcriber
 npm install
 npm run build
 ```
@@ -204,6 +209,7 @@ npm run build   # production build → dist/
 npm run dev     # same as build (reload extension manually in chrome://extensions after each build)
 npm run lint    # TypeScript type check (tsc --noEmit)
 npm test        # unit tests (node:test, TypeScript run directly)
+npm run pack    # lint + test + build, then release/transcreve-audio-<version>.zip for the Chrome Web Store
 ```
 
 ---

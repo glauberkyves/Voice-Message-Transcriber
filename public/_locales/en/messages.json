@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Transcreve Áudio — local Whisper for WhatsApp Web, Telegram & Discord"
+  },
+  "extDescription": {
+    "message": "Transcribe voice messages on WhatsApp Web, Telegram Web and Discord on your own computer. No audio ever leaves your browser."
+  },
+  "actionTitle": {
+    "message": "Open the transcription panel"
+  }
+}

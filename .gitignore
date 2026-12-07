@@ -7,3 +7,10 @@ dist/
 # Voice messages kept locally to reproduce transcription bugs. Real recordings
 # of real people — they must never reach the remote.
 audio/
+
+# Notas internas de desenvolvimento (débito técnico)
+memory.md
+
+# Pacote gerado para a Chrome Web Store
+release/
+.omc/
