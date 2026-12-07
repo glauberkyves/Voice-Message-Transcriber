@@ -8,6 +8,7 @@ import {
   modelDesc,
 } from '../shared/types';
 import { S } from '../shared/strings';
+import { INLINE_TEXT, readInlineTextPrefs } from '../shared/inline-text';
 import { isActionable, modelLoadState } from '../shared/model-load-state';
 
 /** Supported transcription languages shown in the dropdown. */
@@ -19,7 +20,7 @@ const LANGUAGES: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'spanish', label: '🇪🇸 Español' },
   { value: 'french', label: '🇫🇷 Français' },
   { value: 'german', label: '🇩🇪 Deutsch' },
-  { value: 'portuguese', label: '🇵🇹 Português' },
+  { value: 'portuguese', label: '🇧🇷 Português (Brasil)' },
   { value: 'dutch', label: '🇳🇱 Nederlands' },
   { value: 'russian', label: '🇷🇺 Русский' },
   { value: 'polish', label: '🇵🇱 Polski' },
@@ -201,7 +202,7 @@ export function createSettings(callbacks: SettingsCallbacks): SettingsArea {
 
     const descSpan = document.createElement('span');
     descSpan.className = 'wa-tr-model-desc';
-    descSpan.textContent = modelDesc(cfg);
+    descSpan.textContent = modelDesc(cfg, S.modelNotes[id]);
 
     btn.append(badgeSpan, ' ', nameStrong, descSpan);
 
@@ -326,11 +327,60 @@ export function createSettings(callbacks: SettingsCallbacks): SettingsArea {
     return checkbox;
   }
 
+  /**
+   * A labelled range input saved to chrome.storage.local on every move, so the
+   * transcripts on the page resize live (the content script listens).
+   * @param label text before the slider
+   * @param key storage key the value is saved under
+   * @param range min/max/step from INLINE_TEXT
+   * @param format how the current value is displayed
+   * @returns setter used once the saved value has been read
+   */
+  function createSlider(
+    label: string,
+    key: string,
+    range: { min: number; max: number; step: number },
+    format: (v: number) => string,
+  ): { row: HTMLElement; set(value: number): void } {
+    const row = document.createElement('label');
+    Object.assign(row.style, { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginBottom: '6px' });
+    const name = document.createElement('span');
+    name.textContent = label;
+    name.style.minWidth = '88px';
+    const input = document.createElement('input');
+    input.type = 'range';
+    input.min = String(range.min);
+    input.max = String(range.max);
+    input.step = String(range.step);
+    input.style.flex = '1';
+    const shown = document.createElement('span');
+    shown.style.minWidth = '40px';
+    shown.style.textAlign = 'right';
+    const set = (value: number) => {
+      input.value = String(value);
+      shown.textContent = format(value);
+    };
+    input.addEventListener('input', () => {
+      const value = Number(input.value);
+      shown.textContent = format(value);
+      void chrome.storage.local.set({ [key]: value });
+    });
+    row.append(name, input, shown);
+    return { row, set };
+  }
+
   const timestampsToggle = createToggle(S.labelTimestamps, STORAGE_KEYS.enableTimestamps);
   const blockRepetitionsToggle = createToggle(
     S.labelBlockRepetitions,
     STORAGE_KEYS.blockRepetitions
   );
+
+  // ── Text under each voice message (size / line spacing) ──────────
+  const inlineTextLabel = document.createElement('div');
+  inlineTextLabel.className = 'wa-tr-settings-label';
+  inlineTextLabel.textContent = S.labelInlineText;
+  const fontSizeSlider = createSlider(S.labelInlineFontSize, STORAGE_KEYS.inlineFontSize, INLINE_TEXT.fontSize, (v) => `${v}px`);
+  const lineHeightSlider = createSlider(S.labelInlineLineHeight, STORAGE_KEYS.inlineLineHeight, INLINE_TEXT.lineHeight, (v) => v.toFixed(2));
 
   // ── Load persisted state ─────────────────────────────────────────
   void chrome.storage.local.get([
@@ -339,7 +389,12 @@ export function createSettings(callbacks: SettingsCallbacks): SettingsArea {
     STORAGE_KEYS.downloadedModels,
     STORAGE_KEYS.enableTimestamps,
     STORAGE_KEYS.blockRepetitions,
+    STORAGE_KEYS.inlineFontSize,
+    STORAGE_KEYS.inlineLineHeight,
   ]).then((res) => {
+    const textPrefs = readInlineTextPrefs(res);
+    fontSizeSlider.set(textPrefs.fontSize);
+    lineHeightSlider.set(textPrefs.lineHeight);
     const rawModel = res[STORAGE_KEYS.selectedModel] as string | undefined;
     const savedModel: ModelId = MODEL_IDS.includes(rawModel as ModelId)
       ? (rawModel as ModelId)
@@ -368,6 +423,9 @@ export function createSettings(callbacks: SettingsCallbacks): SettingsArea {
     deleteBtn,
     downloadProgress,
     togglesContainer,   // optional tweaks
+    inlineTextLabel,    // look of the text under each voice message
+    fontSizeSlider.row,
+    lineHeightSlider.row,
     settingsExportBtn,  // secondary actions
     settingsClearCacheBtn,
   );

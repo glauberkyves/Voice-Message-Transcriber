@@ -5,6 +5,7 @@ import {
   deduplicateRepetitions,
   extractText,
   formatTimestamp,
+  stripTimestamps,
   isNonSpeech,
 } from '../src/shared/text.ts';
 
@@ -185,4 +186,18 @@ test('deduplicateRepetitions: finds the shortest repeating unit', () => {
 test('deduplicateRepetitions: line breaks in untouched text are preserved', () => {
   const text = '[00:00 - 00:05] Ciao a tutti.\n[00:05 - 00:09] Come state?';
   assert.equal(deduplicateRepetitions(text), text);
+});
+
+test('stripTimestamps turns timestamped segments into one paragraph', () => {
+  const withTs = '[00:00 - 00:05] Então, na hora que\n[00:05 - 00:07] Transportador aí\n[00:15 - ...] velho.';
+  assert.equal(stripTimestamps(withTs), 'Então, na hora que Transportador aí velho.');
+});
+
+test('stripTimestamps handles recordings past 99 minutes', () => {
+  assert.equal(stripTimestamps('[100:00 - 100:04] fim'), 'fim');
+});
+
+test('stripTimestamps leaves plain text untouched, brackets included', () => {
+  assert.equal(stripTimestamps('olá [risos] tudo bem'), 'olá [risos] tudo bem');
+  assert.equal(stripTimestamps('linha 1\nlinha 2'), 'linha 1\nlinha 2');
 });

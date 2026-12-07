@@ -89,6 +89,21 @@ export function formatTimestamp(seconds: number): string {
   return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
 }
 
+/** `[mm:ss - mm:ss] ` (or `- ...]` for an open end) at the start of a line, as extractText writes it. */
+const TIMESTAMP_PREFIX_RE = /^\[\d{2,}:\d{2} - (?:\d{2,}:\d{2}|\.\.\.)\] /;
+
+/**
+ * Drops the segment timestamps extractText adds when timestamps are enabled,
+ * joining the segments into one paragraph. Text without them is returned as is.
+ * @param text transcript, possibly with one timestamped segment per line
+ * @returns the transcript without timestamps
+ */
+export function stripTimestamps(text: string): string {
+  const lines = text.split('\n');
+  if (!lines.every((l) => TIMESTAMP_PREFIX_RE.test(l))) return text;
+  return lines.map((l) => l.replace(TIMESTAMP_PREFIX_RE, '').trim()).filter(Boolean).join(' ');
+}
+
 export function extractText(result: any, returnTimestamps: boolean): string {
   if (returnTimestamps && result.chunks) {
     return result.chunks

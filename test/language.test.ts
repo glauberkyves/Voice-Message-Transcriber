@@ -19,3 +19,7 @@ test('a malformed code never throws', () => {
   assert.equal(languageLabel('not a language'), 'NOT A LANGUAGE');
   assert.equal(languageLabel(''), '');
 });
+
+test('names the language in the UI locale when asked', () => {
+  assert.equal(languageLabel('it', 'pt-BR'), 'italiano');
+});

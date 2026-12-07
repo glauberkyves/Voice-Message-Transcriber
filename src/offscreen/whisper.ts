@@ -6,6 +6,7 @@ import {
   NO_REPEAT_NGRAM_SIZE,
   mayUseWebGpu,
   q8Modules,
+  hasCachedWeights,
 } from '../shared/types';
 import { S } from '../shared/strings';
 import { languageLabel } from '../shared/language';
@@ -236,6 +237,9 @@ async function getTranscriber(modelId: ModelId): Promise<TranscriberPipeline> {
     });
 
     let filesProgress: Record<string, { loaded: number; total: number }> = {};
+    // Decided once, before loading: transformers.js reports reading cached
+    // files with the same progress events as downloading them.
+    const fromCache = await isModelCached(modelId);
 
     const createPipeline = (device: string) => pipeline('automatic-speech-recognition', modelId, {
       device,
@@ -246,10 +250,10 @@ async function getTranscriber(modelId: ModelId): Promise<TranscriberPipeline> {
           let loaded = 0, total = 0;
           for (const s of Object.values(filesProgress)) { loaded += s.loaded; total += s.total; }
           const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
-          void chrome.runtime.sendMessage({ type: 'MODEL_DOWNLOAD_PROGRESS', progress: pct });
+          void chrome.runtime.sendMessage({ type: 'MODEL_DOWNLOAD_PROGRESS', progress: pct, fromCache });
         } else if (info.status === 'ready') {
           console.log(`[WA Transcriber] Model ready (${device}):`, modelId);
-          void chrome.runtime.sendMessage({ type: 'MODEL_DOWNLOAD_PROGRESS', progress: 100 });
+          void chrome.runtime.sendMessage({ type: 'MODEL_DOWNLOAD_PROGRESS', progress: 100, fromCache });
         }
       },
     } as Parameters<typeof pipeline>[2]);
@@ -576,7 +580,7 @@ chrome.runtime.onMessage.addListener(
             status: requestedLanguage
               ? S.transcribing(config.label)
               : detected
-                ? S.transcribingDetected(config.label, languageLabel(detected))
+                ? S.transcribingDetected(config.label, languageLabel(detected, S.locale === 'pt' ? 'pt-BR' : 'en'))
                 : S.languageDetectFailed(config.label),
             hash: message.hash,
           });
@@ -651,3 +655,16 @@ chrome.runtime.onMessage.addListener(
     return true;
   }
 );
+
+/**
+ * Whether `modelId`'s weights are already in the browser cache.
+ * @returns false when the cache cannot be read (treated as a download)
+ */
+async function isModelCached(modelId: ModelId): Promise<boolean> {
+  try {
+    const cache = await caches.open('transformers-cache');
+    return hasCachedWeights((await cache.keys()).map((r) => r.url), modelId);
+  } catch {
+    return false;
+  }
+}

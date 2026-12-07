@@ -133,11 +133,11 @@ export function mayUseWebGpu(config: ModelConfig): boolean {
  * The model button caption. Derived rather than stored so it cannot drift away
  * from `dtype`/`sizeMb` the way the old hand-written `desc` field did.
  */
-export function modelDesc(config: ModelConfig): string {
+export function modelDesc(config: ModelConfig, note: string = config.note): string {
   const size = config.sizeMb >= 1000
     ? `~${(config.sizeMb / 1000).toFixed(1)} GB`
     : `~${config.sizeMb} MB`;
-  return `${size} · ${config.note}`;
+  return `${size} · ${note}`;
 }
 
 export const MODEL_IDS = Object.keys(MODEL_CONFIGS) as ModelId[];
@@ -186,6 +186,16 @@ export function isStaleModelFile(url: string, modelId: ModelId): boolean {
 }
 
 /**
+ * Whether the browser cache holds weights `modelId` can load right now.
+ * @param urls cached request URLs (transformers-cache)
+ * @param modelId model to check
+ * @returns true if at least one current (non-stale) ONNX file is cached
+ */
+export function hasCachedWeights(urls: readonly string[], modelId: ModelId): boolean {
+  return urls.some((url) => url.includes(`/${modelId}/`) && url.includes('.onnx') && !isStaleModelFile(url, modelId));
+}
+
+/**
  * The largest model, deliberately.
  *
  * The smaller three are kept for metered connections and low-end machines, but
@@ -214,6 +224,10 @@ export const STORAGE_KEYS = {
   blockRepetitions: 'blockRepetitions',
   silentMode: 'silentMode',
   isPaused: 'isPaused',
+  /** Transcript under each WhatsApp voice message: font size in px. */
+  inlineFontSize: 'inlineFontSize',
+  /** Transcript under each WhatsApp voice message: line height multiplier. */
+  inlineLineHeight: 'inlineLineHeight',
 } as const;
 
 /**
@@ -275,7 +289,8 @@ export type ExtensionMessage =
   | { type: 'STOP_TRANSCRIPTION' }
   /** Broadcast to all WA tabs when user clicks Stop — lets content script suppress the "no text" fallback. */
   | { type: 'TRANSCRIPTION_STOPPED' }
-  | { type: 'MODEL_DOWNLOAD_PROGRESS'; progress: number }
+  /** `fromCache`: weights already on disk, being read back (not downloaded). */
+  | { type: 'MODEL_DOWNLOAD_PROGRESS'; progress: number; fromCache?: boolean }
   | { type: 'STATUS_UPDATE'; status: string; hash?: string }
   /**
    * Text decoded so far for the transcription identified by `hash`. Emitted

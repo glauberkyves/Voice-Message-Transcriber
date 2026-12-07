@@ -9,6 +9,7 @@ import {
   MAX_CACHED_TRANSCRIPTIONS,
   isLegacyTranscriptionKey,
   isStaleModelFile,
+  hasCachedWeights,
   isTranscriptionKey,
   transcriptionKey,
 } from '../shared/types';
@@ -60,10 +61,7 @@ async function reconcileModelCache(): Promise<void> {
     // and reporting it as ready would strand the panel on a model that isn't there.
     const obsoleteUrls = new Set(obsolete.map(r => r.url));
     const urls = keys.map(r => r.url).filter(url => !obsoleteUrls.has(url));
-    const cached = MODEL_IDS.filter(id => {
-      const modelUrls = urls.filter(url => url.includes(id));
-      return modelUrls.some(url => url.includes('.onnx'));
-    });
+    const cached = MODEL_IDS.filter(id => hasCachedWeights(urls, id));
     await chrome.storage.local.set({ [STORAGE_KEYS.downloadedModels]: cached });
 
     // Reset selectedModel if it's no longer a valid model ID (e.g. after

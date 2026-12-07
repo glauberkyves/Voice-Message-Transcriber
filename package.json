@@ -1,7 +1,7 @@
 {
-  "name": "whatsapp-web-transcriber",
-  "version": "1.3.0",
-  "description": "Transcribe WhatsApp Web voice messages locally with Whisper — no audio sent to external servers",
+  "name": "transcreve-audio",
+  "version": "1.4.0",
+  "description": "Transcreve áudios do WhatsApp Web, Telegram Web e Discord localmente com Whisper. Nenhum áudio sai do navegador.",
   "private": true,
   "type": "module",
   "license": "MIT",
@@ -9,15 +9,18 @@
     "build": "node build.mjs",
     "dev": "node build.mjs",
     "lint": "tsc --noEmit",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "pack": "npm run lint && npm test && npm run build && mkdir -p release && rm -f release/transcreve-audio-$npm_package_version.zip && cd dist && zip -qrX ../release/transcreve-audio-$npm_package_version.zip . -x '*.DS_Store'"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.0.0"
   },
   "devDependencies": {
     "@types/chrome": "^0.0.268",
+    "@types/jsdom": "^30.0.0",
     "@types/node": "^22.10.0",
     "esbuild": "^0.28.1",
+    "jsdom": "^31.0.1",
     "typescript": "^5.3.3",
     "vite": "^8.2.0",
     "vite-plugin-static-copy": "^4.1.1"

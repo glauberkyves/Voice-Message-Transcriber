@@ -30,8 +30,9 @@ export function injectStyles(): void {
       width: 340px;
       /* Tall enough for the whole settings view — the tallest thing the panel
          ever shows — to fit without scrolling at default font size. Measured,
-         not guessed: the settings content is ~515px and the header ~47px. */
-      height: 580px;
+         not guessed: the settings content is ~515px and the header ~47px,
+         plus ~70px for the two text-size sliders. */
+      height: 650px;
       /* ...but never taller than the window, or the bottom of the panel would
          sit off-screen where it cannot be reached or resized. */
       max-height: calc(100vh - 32px);
@@ -351,6 +352,57 @@ export function injectStyles(): void {
       color: ${C.textSecondary};
       border-top: 1px solid ${C.border};
       margin-top: 4px;
+    }
+
+    /* ── Transcript footer on each WhatsApp voice message ─────────────── */
+    /* Mirrors WhatsApp's own transcript line (icon + link), using WhatsApp's colour variables so it follows the
+       light/dark theme. Lives inside the bubble, last; the time stays next to
+       the player (see voice-buttons.ts). Side padding lines it up with the
+       player (measured: 14px from the bubble's left edge). */
+    [data-wa-tr-box] {
+      padding: 0 14px 8px;
+      font-size: 13.5px;
+      line-height: 1.4;
+    }
+    [data-wa-tr-box][data-in-bubble] {
+      /* As wide as the bubble, never wider: width 0 keeps a long transcript
+         from stretching the message, min-width fills the bubble's width. */
+      width: 0;
+      min-width: 100%;
+      box-sizing: border-box;
+    }
+    [data-wa-tr-line] {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      color: var(--WDS-systems-bubble-content-deemphasized, rgba(134, 150, 160, 1));
+    }
+    [data-wa-tr-line] svg { flex: 0 0 auto; }
+    [data-wa-tr-button] {
+      padding: 0;
+      border: 0;
+      background: none;
+      font: inherit;
+      color: var(--WDS-content-external-link, #21c063);
+      cursor: pointer;
+    }
+    [data-wa-tr-button]:hover { text-decoration: underline; }
+    [data-wa-tr-box][data-state="busy"] [data-wa-tr-button] { display: none; }
+    [data-wa-tr-box][data-state="busy"] [data-wa-tr-line] svg { animation: wa-tr-pulse 1s ease-in-out infinite; }
+    [data-wa-tr-box][data-state="done"] [data-wa-tr-line] { display: none; }
+    @keyframes wa-tr-pulse { 50% { opacity: .3; } }
+
+    /* The finished transcript: the bubble's own text colour, size and spacing
+       from the settings panel (shared/inline-text.ts). */
+    [data-wa-tr-inline][data-kind="text"] {
+      display: block;
+      padding-top: 2px;
+      color: var(--WDS-content-default, inherit);
+      font-size: var(--wa-tr-inline-size, 15px);
+      line-height: var(--wa-tr-inline-lh, 1.5);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
     }
   `;
   document.head.appendChild(style);

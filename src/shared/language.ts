@@ -7,9 +7,9 @@
  * as a name but isn't one — that case falls through to the uppercased code so
  * the status line never claims a language called "yue".
  */
-export function languageLabel(code: string): string {
+export function languageLabel(code: string, locale = 'en'): string {
   try {
-    const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code);
+    const name = new Intl.DisplayNames([locale], { type: 'language' }).of(code);
     if (name && name.toLowerCase() !== code.toLowerCase()) return name;
   } catch {
     // Unsupported locale data or a malformed code — the fallback below is fine.

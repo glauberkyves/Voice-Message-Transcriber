@@ -22,6 +22,27 @@ import {
 } from '../shared/types';
 import { float32ToBase64 } from '../shared/pcm';
 import { trimToSpeech } from '../shared/vad';
+import { stripTimestamps } from '../shared/text';
+import { inlineTextCssVars, readInlineTextPrefs } from '../shared/inline-text';
+import { createPendingCapture } from '../shared/capture';
+import {
+  BOX_ATTR,
+  buttonStateFor,
+  ensureTranscribeButtons,
+  findVoicePlayers,
+  renderInline,
+  restoreInline,
+  setButtonState,
+  type InlineEntry,
+  type VoicePlayer,
+} from './voice-buttons';
+
+/** Same window as the interceptor's: audio arriving later than this is the user's, not the button's. */
+const CAPTURE_TTL_MS = 15_000;
+/** How long to wait for the interceptor to confirm it armed the capture. */
+const ARM_ACK_TIMEOUT_MS = 1_000;
+/** Inline transcripts kept in memory to survive WhatsApp re-rendering rows. */
+const MAX_INLINE_ENTRIES = 200;
 
 // ── Double-injection guard ─────────────────────────────────────────────
 // The manifest injects this script when a page loads; the service worker also
@@ -138,6 +159,128 @@ function main(): void {
     showStatusInPanel(panel, msg);
   }
 
+  // ── Inline transcripts (transcribe button next to each voice message) ──
+  // Message ids carry the contact's JID: used as keys only, never logged.
+
+  /** Message whose button was clicked, waiting for its audio from the interceptor. */
+  const pendingClick = createPendingCapture<string>(CAPTURE_TTL_MS);
+  /** Clicked messages still waiting for audio (to report a timeout). */
+  const awaitingAudio = new Set<string>();
+  /** Audio hash → message id, for button-triggered transcriptions in flight. */
+  const inlineByHash = new Map<string, string>();
+  /** Last thing shown under each message, re-applied after WhatsApp re-renders. */
+  const inlineSaved = new Map<string, InlineEntry>();
+
+  /** Show `entry` under the message and sync its button state. */
+  function report(messageId: string, raw: InlineEntry): void {
+    // Under the message the text reads as a paragraph; the timestamps setting
+    // still applies to the panel and the export.
+    const entry = { ...raw, text: stripTimestamps(raw.text) };
+    inlineSaved.delete(messageId); // re-insert so the Map keeps recency order
+    inlineSaved.set(messageId, entry);
+    if (inlineSaved.size > MAX_INLINE_ENTRIES) {
+      inlineSaved.delete(inlineSaved.keys().next().value!);
+    }
+    renderInline(document, messageId, entry);
+    setButtonState(document, messageId, buttonStateFor(entry.kind));
+  }
+
+  /** Report to the message linked to `hash`, if this transcription came from a button. */
+  function reportHash(hash: string, entry: InlineEntry): void {
+    const messageId = inlineByHash.get(hash);
+    if (messageId) report(messageId, entry);
+  }
+
+  /**
+   * Button click: press WhatsApp's own play button with a one-shot capture
+   * armed, so the interceptor hands over this message's audio muted and paused.
+   * An explicit click is the user's consent for this one message, so it works
+   * with the panel closed.
+   */
+  async function onTranscribeClick(player: VoicePlayer): Promise<void> {
+    if (!contextAlive()) return goDormant();
+    const { messageId } = player;
+    report(messageId, { text: S.inlineTranscribing, kind: 'status' });
+    // Without the ack the page still runs an interceptor from before an
+    // extension update (v1 cannot be swapped out): clicking play would only
+    // play the audio out loud and time out. Say what fixes it instead.
+    if (!(await armInterceptor())) {
+      report(messageId, { text: S.inlineReloadPage, kind: 'error' });
+      return;
+    }
+    pendingClick.arm(messageId, Date.now());
+    awaitingAudio.add(messageId);
+    // Re-resolved: WhatsApp may have re-rendered the row while we waited.
+    const current = findVoicePlayers(document).find((p) => p.messageId === messageId) ?? player;
+    current.playButton.click();
+    window.setTimeout(() => {
+      if (!awaitingAudio.delete(messageId)) return;
+      report(messageId, { text: S.inlineNoAudio, kind: 'error' });
+    }, CAPTURE_TTL_MS + 500);
+  }
+
+  /** Resolves the pending armInterceptor() call when the interceptor acks. */
+  let onArmAck: (() => void) | null = null;
+
+  /**
+   * Ask the MAIN-world interceptor to claim the next voice audio.
+   * @returns true once it confirms; false if no current interceptor answered
+   */
+  function armInterceptor(): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        onArmAck = null;
+        resolve(false);
+      }, ARM_ACK_TIMEOUT_MS);
+      onArmAck = () => {
+        window.clearTimeout(timer);
+        onArmAck = null;
+        resolve(true);
+      };
+      window.postMessage({ source: 'WA_TRANSCRIBER_CONTENT', type: 'ARM_CAPTURE' }, window.location.origin);
+    });
+  }
+
+  /** Keep a button on every voice message as WhatsApp renders and recycles rows. */
+  function watchVoiceMessages(): void {
+    let scheduled = 0;
+    const refresh = () => {
+      scheduled = 0;
+      ensureTranscribeButtons(document, (player) => void onTranscribeClick(player));
+      restoreInline(document, inlineSaved);
+      for (const [id, entry] of inlineSaved) {
+        setButtonState(document, id, buttonStateFor(entry.kind));
+      }
+    };
+    const observer = new MutationObserver(() => {
+      if (!scheduled) scheduled = window.setTimeout(refresh, 250);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    listeners.signal.addEventListener('abort', () => {
+      observer.disconnect();
+      document.querySelectorAll(`[${BOX_ATTR}]`).forEach((b) => b.remove());
+    });
+    refresh();
+  }
+
+  /** Apply the size/spacing chosen in settings to every transcript on the page. */
+  function applyInlineTextPrefs(stored: Record<string, unknown>): void {
+    for (const [name, value] of Object.entries(inlineTextCssVars(readInlineTextPrefs(stored)))) {
+      document.documentElement.style.setProperty(name, value);
+    }
+  }
+
+  // The player structure the buttons rely on was mapped on WhatsApp Web only.
+  if (window.location.hostname === 'web.whatsapp.com') {
+    watchVoiceMessages();
+    const textKeys = [STORAGE_KEYS.inlineFontSize, STORAGE_KEYS.inlineLineHeight];
+    void chrome.storage.local.get(textKeys).then(applyInlineTextPrefs).catch(console.error);
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !textKeys.some((k) => k in changes)) return;
+      void chrome.storage.local.get(textKeys).then(applyInlineTextPrefs).catch(console.error);
+    });
+  }
+
   async function getBufferHash(buffer: ArrayBuffer): Promise<string> {
     const hashBuf = await crypto.subtle.digest('SHA-256', buffer);
     return Array.from(new Uint8Array(hashBuf))
@@ -173,16 +316,34 @@ function main(): void {
     if (!contextAlive()) return goDormant();
     if (event.origin !== window.location.origin) return;
     if (event.data?.source !== 'WA_TRANSCRIBER') return;
+    if (event.data?.type === 'CAPTURE_ARMED') {
+      onArmAck?.();
+      return;
+    }
     if (event.data?.type !== 'AUDIO_SRC_SET') return;
 
-    // Only transcribe when the user has explicitly opened the panel.
-    if (!panel || panel.style.display === 'none') return;
-
-    const { blobUrl } = event.data as { blobUrl: unknown };
+    const { blobUrl, requested } = event.data as { blobUrl: unknown; requested?: unknown };
     if (typeof blobUrl !== 'string' || !isAllowedAudioUrl(blobUrl)) {
       console.warn('[WA Transcriber] Ignored AUDIO_SRC_SET with unexpected URL');
       return;
     }
+
+    // Audio from a transcribe-button click. `requested` alone is not trusted
+    // (the page could forge it): it only counts while one of our own clicks is
+    // pending. That click is explicit consent for this message, so it skips
+    // the panel-open, paused and already-seen checks below.
+    const clickedMessage = requested === true ? pendingClick.take(Date.now()) : null;
+    if (clickedMessage) {
+      awaitingAudio.delete(clickedMessage);
+      void handleAudioBlob(blobUrl, clickedMessage).catch((err) => {
+        console.error(err);
+        report(clickedMessage, { text: S.inlineFailed, kind: 'error' });
+      });
+      return;
+    }
+
+    // Only transcribe when the user has explicitly opened the panel.
+    if (!panel || panel.style.display === 'none') return;
 
     void chrome.storage.local.get(STORAGE_KEYS.isPaused).then(res => {
       if (res[STORAGE_KEYS.isPaused]) {
@@ -258,7 +419,13 @@ function main(): void {
     }
   }
 
-  async function handleAudioBlob(blobUrl: string): Promise<void> {
+  /**
+   * Fetch, decode and transcribe one voice message.
+   * @param blobUrl audio URL already validated by isAllowedAudioUrl
+   * @param messageId set when a transcribe button started this; progress and
+   *   result are then also shown under that message
+   */
+  async function handleAudioBlob(blobUrl: string, messageId?: string): Promise<void> {
     const prefs = await chrome.storage.local.get([STORAGE_KEYS.selectedLanguage, STORAGE_KEYS.enableTimestamps]);
     const lang = prefs[STORAGE_KEYS.selectedLanguage];
     const returnTimestamps = !!prefs[STORAGE_KEYS.enableTimestamps];
@@ -267,6 +434,7 @@ function main(): void {
     if (!lang) {
       console.warn('[WA Transcriber] Cannot transcribe: language not selected.');
       showLanguagePromptInPanel();
+      if (messageId) report(messageId, { text: S.inlineChooseLanguage, kind: 'error' });
       return;
     }
 
@@ -278,6 +446,7 @@ function main(): void {
       console.log('[WA Transcriber] Blob fetched:', { byteLength: buffer.byteLength, blobUrl });
     } catch (err) {
       console.warn('[WA Transcriber] fetch blob failed:', err);
+      if (messageId) report(messageId, { text: S.inlineNoAudio, kind: 'error' });
       return;
     }
 
@@ -285,6 +454,13 @@ function main(): void {
     // ArrayBuffer it is given, so hashing after the decode would digest an empty
     // buffer — every voice message would share one hash and one cache entry.
     const hash = await getBufferHash(buffer);
+    // Linked before the in-flight check: if this audio is already being
+    // transcribed (played by hand a moment ago), its result lands here too.
+    if (messageId) inlineByHash.set(hash, messageId);
+    const finishInline = (entry: InlineEntry) => {
+      reportHash(hash, entry);
+      inlineByHash.delete(hash);
+    };
 
     // The same audio can arrive twice under different blob URLs (replay after a
     // revoke). Don't run it through the pipeline twice concurrently.
@@ -299,6 +475,7 @@ function main(): void {
     if (entry?.text) {
       console.log('[WA Transcriber] Cache hit:', hash.slice(0, 8));
       addTranscription(panel, entry.text);
+      finishInline({ text: entry.text, kind: 'text' });
       return;
     }
 
@@ -307,6 +484,7 @@ function main(): void {
     const decoded = await decodeAudioToFloat32(buffer);
     if (!decoded) {
       showStatus(S.decodeError);
+      finishInline({ text: S.inlineFailed, kind: 'error' });
       return;
     }
 
@@ -318,6 +496,7 @@ function main(): void {
       // is the one early return past that status line that reports nothing, and
       // it reads as a transcription that hung.
       showStatus(S.audioTooShort);
+      finishInline({ text: S.inlineTooShort, kind: 'error' });
       return;
     }
 
@@ -406,10 +585,13 @@ function main(): void {
 
     if (text) {
       addTranscription(panel, text, elapsedMs);
+      finishInline({ text, kind: 'text' });
     } else if (wasStopped) {
       // Status already shows "Transcription stopped." — don't overwrite with "no text".
+      finishInline({ text: S.inlineStopped, kind: 'error' });
     } else {
       showStatus(S.noTextInVoice);
+      finishInline({ text: S.inlineNoSpeech, kind: 'error' });
     }
   }
 
@@ -424,7 +606,8 @@ function main(): void {
     } else if (message.type === 'TOGGLE_PANEL') {
       togglePanel();
     } else if (message.type === 'MODEL_DOWNLOAD_PROGRESS') {
-      showStatus(S.downloadingModel(message.progress));
+      const line = S.modelProgress(message.progress, !!message.fromCache);
+      showStatus(line);
       notifyDownloadProgress(message.progress);
     } else if (message.type === 'STATUS_UPDATE') {
       if (message.hash && panel) {
@@ -432,6 +615,9 @@ function main(): void {
         // the front of the queue and generation actually begins.
         startedHashes.add(message.hash);
         updatePendingEntry(panel, message.hash, message.status);
+        // Under the message only "Transcrevendo…": model download and Whisper
+        // details stay in the panel.
+        reportHash(message.hash, { text: S.inlineTranscribing, kind: 'status' });
       } else {
         showStatus(message.status);
       }
@@ -440,6 +626,7 @@ function main(): void {
       // pending bubble, which is removed and re-added as a real entry once the
       // final result arrives.
       if (panel) updatePendingEntry(panel, message.hash, message.text);
+      reportHash(message.hash, { text: message.text, kind: 'status' });
     } else if (message.type === 'MODEL_LOADED') {
       notifyModelLoaded(message.modelId);
     } else if (message.type === 'MODEL_DELETED') {
